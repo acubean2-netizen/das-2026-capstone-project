@@ -1,0 +1,69 @@
+import { createStore } from '../domain/inventory.js';
+import { Queue } from '../domain/waitlistQueue.js';
+
+export class MemoryRepository {
+  constructor() {
+    this.store = createStore();
+  }
+
+  async saveEvent(event) {
+    this.store.events.set(event.id, event);
+    return event;
+  }
+
+  async getEvent(id) {
+    return this.store.events.get(id);
+  }
+
+  async listEvents() {
+    return [...this.store.events.values()];
+  }
+
+  async saveTier(tier) {
+    this.store.tiers.set(tier.id, tier);
+    if (!this.store.waitlists.has(tier.id)) this.store.waitlists.set(tier.id, new Queue());
+    return tier;
+  }
+
+  async getTier(id) {
+    return this.store.tiers.get(id);
+  }
+
+  async listTiers(eventId) {
+    return [...this.store.tiers.values()].filter((tier) => !eventId || tier.eventId === eventId);
+  }
+
+  async saveBooking(booking) {
+    this.store.bookings.set(booking.id, booking);
+    this.store.bookingsByReference.set(booking.reference, booking);
+    return booking;
+  }
+
+  async getBooking(id) {
+    return this.store.bookings.get(id);
+  }
+
+  async getBookingByReference(reference) {
+    return this.store.bookingsByReference.get(reference);
+  }
+
+  async listBookings() {
+    return [...this.store.bookings.values()];
+  }
+
+  async createEvent(event) { return this.saveEvent(event); }
+  async createTier(tier) { return this.saveTier(tier); }
+  async createBooking(booking) { return this.saveBooking(booking); }
+  async findEvent(id) { return this.getEvent(id); }
+  async findTier(id) { return this.getTier(id); }
+  async findBookingByReference(reference) { return this.getBookingByReference(reference); }
+  async updateEvent(event) { return this.saveEvent(event); }
+  async updateTier(tier) { return this.saveTier(tier); }
+  async updateBooking(booking) { return this.saveBooking(booking); }
+}
+
+export function createMemoryRepository() {
+  return new MemoryRepository();
+}
+
+export default MemoryRepository;

@@ -1,0 +1,176 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/http/app.js';
+
+const servers = [];
+
+async function startApp() {
+  const server = createApp();
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function api(baseUrl, method, requestPath, body, userId = 'ada') {
+  const response = await fetch(`${baseUrl}${requestPath}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-user-id': userId,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) =>
+    new Promise((resolve) => server.close(resolve))));
+});
+
+describe('Build 4 REST API', () => {
+  it('creates, publishes, searches, books, and pays through real HTTP routes', async () => {
+    const baseUrl = await startApp();
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Lagos Tech Meetup',
+      city: 'Lagos',
+      venue: 'Yaba Hub',
+      startsAt: '2026-12-05T17:00:00Z',
+    }, 'organizer');
+    assert.equal(created.status, 201);
+
+    const tier = await api(baseUrl, 'POST', `/api/events/${created.body.id}/tiers`, {
+      name: 'General',
+      priceCents: 500000,
+      capacity: 3,
+    }, 'organizer');
+    assert.equal(tier.status, 201);
+    assert.equal(tier.body.sold, 0);
+
+    const published = await api(baseUrl, 'POST',
+      `/api/events/${created.body.id}/publish`, {}, 'organizer');
+    assert.equal(published.status, 200);
+    assert.equal(published.body.status, 'published');
+
+    const searched = await api(baseUrl, 'GET', '/api/events?q=tech&city=lagos');
+    assert.equal(searched.status, 200);
+    assert.equal(searched.body.length, 1);
+
+    const booking = await api(baseUrl, 'POST', '/api/bookings', {
+      tierId: tier.body.id,
+      quantity: 2,
+    });
+    assert.equal(booking.status, 201);
+    assert.equal(booking.body.status, 'pending');
+    assert.equal(booking.body.amountCents, 1000000);
+
+    const paid = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, { mockCard: 'success' });
+    assert.equal(paid.status, 200);
+    assert.equal(paid.body.status, 'paid');
+
+    const paidAgain = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, { mockCard: 'success' });
+    assert.equal(paidAgain.status, 409);
+    assert.equal(paidAgain.body.error.code, 'INVALID_TRANSITION');
+  });
+
+  it('keeps a booking pending after decline and allows retry', async () => {
+    const baseUrl = await startApp();
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Payment Test',
+      city: 'Abuja',
+      startsAt: '2026-12-06',
+    }, 'organizer');
+    const tier = await api(baseUrl, 'POST', `/api/events/${created.body.id}/tiers`, {
+      name: 'General',
+      priceCents: 100,
+      capacity: 2,
+    }, 'organizer');
+    await api(baseUrl, 'POST', `/api/events/${created.body.id}/publish`, {}, 'organizer');
+    const booking = await api(baseUrl, 'POST', '/api/bookings', {
+      tierId: tier.body.id,
+      quantity: 1,
+    });
+
+    const declined = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, { mockCard: 'declined' });
+    assert.equal(declined.status, 402);
+    assert.equal(declined.body.error.code, 'PAYMENT_DECLINED');
+
+    const retry = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, { mockCard: 'success' });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.status, 'paid');
+  });
+
+  it('only lets the owner pay and refuses cancelling a paid booking', async () => {
+    const baseUrl = await startApp();
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Ownership Test',
+      city: 'Lagos',
+      startsAt: '2026-12-07',
+    }, 'organizer');
+    const tier = await api(baseUrl, 'POST', `/api/events/${created.body.id}/tiers`, {
+      name: 'VIP',
+      priceCents: 2500,
+      capacity: 1,
+    }, 'organizer');
+    await api(baseUrl, 'POST', `/api/events/${created.body.id}/publish`, {}, 'organizer');
+    const booking = await api(baseUrl, 'POST', '/api/bookings', {
+      tierId: tier.body.id,
+      quantity: 1,
+    }, 'ada');
+
+    const wrongUser = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, {}, 'bayo');
+    assert.equal(wrongUser.status, 403);
+    assert.equal(wrongUser.body.error.code, 'FORBIDDEN');
+
+    await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/pay`, {}, 'ada');
+    const cancelPaid = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/cancel`, undefined, 'ada');
+    assert.equal(cancelPaid.status, 409);
+    assert.equal(cancelPaid.body.error.code, 'INVALID_TRANSITION');
+  });
+
+  it('returns sold-out, validation, and unpaid-cancellation responses', async () => {
+    const baseUrl = await startApp();
+    const missingUser = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Missing User',
+      city: 'Lagos',
+      startsAt: '2026-12-08',
+    }, '');
+    assert.equal(missingUser.status, 400);
+    assert.equal(missingUser.body.error.code, 'VALIDATION');
+
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Capacity Test',
+      city: 'Lagos',
+      startsAt: '2026-12-09',
+    }, 'organizer');
+    const tier = await api(baseUrl, 'POST', `/api/events/${created.body.id}/tiers`, {
+      name: 'Only Seat',
+      priceCents: 500,
+      capacity: 1,
+    }, 'organizer');
+    const first = await api(baseUrl, 'POST', '/api/bookings', {
+      tierId: tier.body.id,
+      quantity: 1,
+    }, 'ada');
+    assert.equal(first.status, 201);
+
+    const soldOut = await api(baseUrl, 'POST', '/api/bookings', {
+      tierId: tier.body.id,
+      quantity: 1,
+    }, 'bayo');
+    assert.equal(soldOut.status, 409);
+    assert.equal(soldOut.body.error.code, 'SOLD_OUT');
+
+    const cancelled = await api(baseUrl, 'POST',
+      `/api/bookings/${first.body.reference}/cancel`, undefined, 'ada');
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.status, 'cancelled');
+  });
+});
