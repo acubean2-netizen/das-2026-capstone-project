@@ -19,14 +19,17 @@ export class BookingService {
     }
     const tier = await this.repository.getTier(tierId);
     if (!tier) throw new DomainError('NOT_FOUND', 'Ticket tier not found');
-    const left = tier.capacity - tier.sold;
-    if (left < quantity) {
-      const message = left === 0 ? `${tier.name} is sold out` : `Only ${left} ticket(s) left in ${tier.name}`;
-      throw new DomainError('SOLD_OUT', message, { seatsLeft: left });
+    if (typeof this.repository.reserveSeats === 'function') {
+      await this.repository.reserveSeats(tierId, quantity);
+    } else {
+      const left = tier.capacity - tier.sold;
+      if (left < quantity) {
+        const message = left === 0 ? `${tier.name} is sold out` : `Only ${left} ticket(s) left in ${tier.name}`;
+        throw new DomainError('SOLD_OUT', message, { seatsLeft: left });
+      }
+      tier.sold += quantity;
+      await this.repository.saveTier(tier);
     }
-
-    tier.sold += quantity;
-    await this.repository.saveTier(tier);
     let reference;
     do {
       reference = referenceCode();
