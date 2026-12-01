@@ -3,6 +3,7 @@ data/
 *.db
 *.db-shm
 *.db-wal
+data/ticketing.db
 .env
 .DS_Store
 coverage/
