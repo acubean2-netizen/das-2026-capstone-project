@@ -3,6 +3,11 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Router } from './router.js';
+import { MemoryRepository } from '../repositories/memory.js';
+import { EventService } from '../services/eventService.js';
+import { BookingService } from '../services/bookingService.js';
+import { MockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { DomainError } from '../domain/errors.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -28,6 +33,17 @@ function sendError(res, statusCode, code, message) {
   sendJson(res, statusCode, { error: { code, message } });
 }
 
+function domainStatus(error) {
+  if (error.code === 'VALIDATION' || error.code === 'BAD_JSON') return 400;
+  if (error.code === 'NOT_FOUND') return 404;
+  if (error.code === 'FORBIDDEN') return 403;
+  if (error.code === 'PAYMENT_DECLINED') return 402;
+  if (error.code === 'SOLD_OUT'
+    || error.code === 'INVALID_STATE'
+    || error.code === 'INVALID_TRANSITION') return 409;
+  return 500;
+}
+
 export async function readJson(req) {
   let body = '';
   for await (const chunk of req) body += chunk;
@@ -39,7 +55,13 @@ export async function readJson(req) {
   }
 }
 
-export function createApp({ publicDir } = {}) {
+export function createApp({
+  publicDir,
+  repository = new MemoryRepository(),
+  paymentGateway = new MockPaymentGateway(),
+  eventService = new EventService(repository),
+  bookingService = new BookingService(repository, paymentGateway),
+} = {}) {
   const rootDir = publicDir
     ? path.resolve(publicDir)
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
@@ -47,6 +69,49 @@ export function createApp({ publicDir } = {}) {
   const router = new Router();
   router.get('/health', (_req, res) => {
     sendJson(res, 200, { status: 'ok' });
+  });
+
+  const userId = (req) => req.headers['x-user-id'];
+
+  router.post('/api/events', async (req, res) => {
+    const event = await eventService.createEvent(req.body, userId(req));
+    sendJson(res, 201, event);
+  });
+  router.post('/api/events/:id/tiers', async (req, res, params) => {
+    const tier = await eventService.addTier(params.id, req.body);
+    sendJson(res, 201, tier);
+  });
+  router.post('/api/events/:id/publish', async (req, res, params) => {
+    sendJson(res, 200, await eventService.publishEvent(params.id));
+  });
+  router.post('/api/events/:id/unpublish', async (req, res, params) => {
+    sendJson(res, 200, await eventService.unpublishEvent(params.id));
+  });
+  router.get('/api/events', async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const maxPrice = url.searchParams.get('maxPriceCents');
+    const criteria = {
+      q: url.searchParams.get('q') ?? '',
+      city: url.searchParams.get('city') ?? undefined,
+      from: url.searchParams.get('from') ?? undefined,
+      to: url.searchParams.get('to') ?? undefined,
+      maxPriceCents: maxPrice === null ? undefined : Number(maxPrice),
+      onlyAvailable: url.searchParams.get('onlyAvailable') === 'true',
+    };
+    const sortBy = url.searchParams.get('sortBy') ?? url.searchParams.get('sort') ?? 'date';
+    sendJson(res, 200, await eventService.listEvents(criteria, sortBy));
+  });
+  router.post('/api/bookings', async (req, res) => {
+    const booking = await bookingService.book(req.body.tierId, userId(req), req.body.quantity);
+    sendJson(res, 201, booking);
+  });
+  router.post('/api/bookings/:reference/pay', async (req, res, params) => {
+    const booking = await bookingService.pay(params.reference, userId(req), req.body);
+    sendJson(res, 200, booking);
+  });
+  router.post('/api/bookings/:reference/cancel', async (req, res, params) => {
+    const booking = await bookingService.cancel(params.reference, userId(req));
+    sendJson(res, 200, booking);
   });
 
   return http.createServer(async (req, res) => {
@@ -105,8 +170,10 @@ export function createApp({ publicDir } = {}) {
           sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred');
         }
       }
-    } catch {
-      if (!res.headersSent) {
+    } catch (error) {
+      if (error instanceof DomainError) {
+        sendError(res, domainStatus(error), error.code, error.message);
+      } else if (!res.headersSent) {
         sendError(res, 500, 'INTERNAL_ERROR', 'An unexpected server error occurred');
       } else {
         res.end();
