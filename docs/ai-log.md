@@ -42,3 +42,8 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Move the repository to SQLite with a schema, parameterized repository, seed script and overselling demo, while not adding the overselling fix or changing tests.
 - **What came back:** A node:sqlite schema and connection, a complete SQLite repository, seed and oversell scripts, persistent default app storage, and database ignore rules.
 - **What was wrong (or "nothing"):** Nothing yet; the overselling fix is intentionally not included. Running the demo reproduced the problem as 50 successful bookings and 0 `SOLD_OUT` responses. The database tier reported 1 seat sold because each stale in-memory tier value was saved as sold 1 rather than incremented atomically. The remaining rule uncertainty is how Node 22.13 exposes sqlite concurrency APIs, so the implementation uses the available synchronous node:sqlite API and validates it with the repository's Node 26.13.1 runtime.
+
+### Prompt 2: Atomic overselling fix
+- **What I asked:** Reserve seats with one atomic SQLite `UPDATE`, use its changed-row count as the booking result, add a 50-request concurrency test, and explain why locks and double checks fail.
+- **What came back:** A parameterized `UPDATE` that increments `sold` only when enough capacity remains and a concurrency test covering exactly one success and 49 `SOLD_OUT` failures.
+- **What was wrong (or "nothing"):** A lock variable can only coordinate JavaScript callbacks and cannot make the database reservation itself atomic across processes or connections. Checking availability first and updating second is also unsafe because another request can reserve capacity between those two statements.

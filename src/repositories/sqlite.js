@@ -1,5 +1,5 @@
 import { getDatabase } from '../db/connection.js';
-import { Queue } from '../domain/waitlistQueue.js';
+import { DomainError } from '../domain/errors.js';
 
 export class SQLiteRepository {
   constructor(database = getDatabase()) {
@@ -102,6 +102,18 @@ export class SQLiteRepository {
       capacity: row.capacity,
       sold: row.sold,
     };
+  }
+
+  async reserveSeats(tierId, quantity) {
+    const result = this.database.prepare(`
+      UPDATE ticket_tiers
+      SET sold = sold + ?
+      WHERE id = ? AND sold + ? <= capacity
+    `).run(quantity, tierId, quantity);
+    if (result.changes !== 1) {
+      throw new DomainError('SOLD_OUT', 'Ticket tier is sold out');
+    }
+    return this.getTier(tierId);
   }
 
   async listTiers(eventId) {
