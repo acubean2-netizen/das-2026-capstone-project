@@ -3,9 +3,21 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Event Ticketing</title>
+    <meta name="description" content="Find events and book tickets with Eventide.">
+    <title>Browse events | Eventide</title>
+    <link rel="stylesheet" href="/css/styles.css">
+    <script type="module" src="/js/pages/home.js"></script>
   </head>
   <body>
-    <h1>Event Ticketing</h1>
+    <header class="site-header">
+      <a class="brand" href="/">Eventide</a>
+      <nav aria-label="Main navigation">
+        <a href="/" aria-current="page">Browse events</a>
+      </nav>
+    </header>
+    <main id="app" class="page-shell">
+      <p class="loading-message">Loading events…</p>
+    </main>
+    <footer class="site-footer">A mock ticketing experience. No real payments are made.</footer>
   </body>
 </html>
