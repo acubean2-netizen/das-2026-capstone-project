@@ -3,8 +3,12 @@ export class Router {
     this.routes = [];
   }
 
-  add(method, path, handler) {
+  add(method, path, ...handlers) {
     const normalizedMethod = method.toUpperCase();
+    const handler = handlers.pop();
+    if (typeof handler !== 'function' || handlers.some((middleware) => typeof middleware !== 'function')) {
+      throw new TypeError('Routes require a handler and optional middleware functions');
+    }
     const paramNames = [];
     const pattern = path
       .split('/')
@@ -22,29 +26,30 @@ export class Router {
       path,
       pattern: new RegExp(`^${pattern}$`),
       paramNames,
+      middleware: handlers,
       handler,
     });
     return this;
   }
 
-  get(path, handler) {
-    return this.add('GET', path, handler);
+  get(path, ...handlers) {
+    return this.add('GET', path, ...handlers);
   }
 
-  post(path, handler) {
-    return this.add('POST', path, handler);
+  post(path, ...handlers) {
+    return this.add('POST', path, ...handlers);
   }
 
-  put(path, handler) {
-    return this.add('PUT', path, handler);
+  put(path, ...handlers) {
+    return this.add('PUT', path, ...handlers);
   }
 
-  patch(path, handler) {
-    return this.add('PATCH', path, handler);
+  patch(path, ...handlers) {
+    return this.add('PATCH', path, ...handlers);
   }
 
-  delete(path, handler) {
-    return this.add('DELETE', path, handler);
+  delete(path, ...handlers) {
+    return this.add('DELETE', path, ...handlers);
   }
 
   match(method, path) {
@@ -66,6 +71,9 @@ export class Router {
     const url = new URL(req.url, 'http://localhost');
     const matched = this.match(req.method || 'GET', url.pathname);
     if (!matched) return false;
+    for (const middleware of matched.route.middleware) {
+      await middleware(req, matched.params);
+    }
     await matched.handler(req, res, matched.params);
     return true;
   }

@@ -12,7 +12,7 @@ export class BookingService {
 
   async book(tierId, userId, quantity) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_TICKETS_PER_BOOKING) {
       throw new DomainError('VALIDATION', `quantity must be between 1 and ${MAX_TICKETS_PER_BOOKING}`);
@@ -51,12 +51,12 @@ export class BookingService {
 
   async pay(reference, userId, payment = {}) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     const booking = await this.repository.getBookingByReference(reference);
     if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
     if (booking.userId !== userId.trim()) {
-      throw new DomainError('FORBIDDEN', 'You can only pay for your own booking');
+      throw new DomainError('NOT_FOUND', 'Booking not found');
     }
     if (booking.status === 'paid') {
       throw new DomainError('INVALID_TRANSITION', 'Booking is already paid');
@@ -79,12 +79,12 @@ export class BookingService {
 
   async cancel(reference, userId) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     const booking = await this.repository.getBookingByReference(reference);
     if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
     if (booking.userId !== userId.trim()) {
-      throw new DomainError('FORBIDDEN', 'You can only cancel your own booking');
+      throw new DomainError('NOT_FOUND', 'Booking not found');
     }
     if (booking.status !== 'pending') {
       throw new DomainError('INVALID_TRANSITION', `Cannot cancel a ${booking.status} booking`);
