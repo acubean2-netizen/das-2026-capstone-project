@@ -36,9 +36,41 @@ export class EventService {
     this.repository = repository;
   }
 
+  async getEvent(eventId) {
+    const event = await this.repository.getEvent(eventId);
+    if (!event || event.status !== 'published') {
+      throw new DomainError('NOT_FOUND', 'Event not found');
+    }
+    const tiers = await this.repository.listTiers(eventId);
+    return {
+      id: event.id,
+      title: event.title,
+      city: event.city,
+      venue: event.venue,
+      startsAt: event.startsAt,
+      status: event.status,
+      tiers: tiers.map((tier) => ({
+        ...tier,
+        seatsLeft: tier.capacity - tier.sold,
+      })),
+    };
+  }
+
+  async listOrganizerEvents(organizerId) {
+    const events = await this.repository.listEvents();
+    const ownEvents = events.filter((event) => event.organizerId === organizerId);
+    return Promise.all(ownEvents.map(async (event) => ({
+      ...event,
+      tiers: (await this.repository.listTiers(event.id)).map((tier) => ({
+        ...tier,
+        seatsLeft: tier.capacity - tier.sold,
+      })),
+    })));
+  }
+
   async createEvent({ title, city, venue = '', startsAt }, organizerId) {
     if (typeof organizerId !== 'string' || organizerId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     const date = parseStartsAt(startsAt);
     const event = {
@@ -54,9 +86,12 @@ export class EventService {
     return this.repository.saveEvent(event);
   }
 
-  async addTier(eventId, { name, priceCents, capacity }) {
+  async addTier(eventId, { name, priceCents, capacity }, organizerId) {
     const event = await this.repository.getEvent(eventId);
     if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+    if (event.organizerId !== organizerId) {
+      throw new DomainError('FORBIDDEN', 'You can only modify your own events');
+    }
     const tier = {
       id: newId(),
       eventId,
@@ -71,9 +106,12 @@ export class EventService {
     return tier;
   }
 
-  async publishEvent(eventId) {
+  async publishEvent(eventId, organizerId) {
     const event = await this.repository.getEvent(eventId);
     if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+    if (event.organizerId !== organizerId) {
+      throw new DomainError('FORBIDDEN', 'You can only modify your own events');
+    }
     if (event.tierIds.length === 0) {
       throw new DomainError('INVALID_STATE', 'Add at least one ticket tier before publishing');
     }
@@ -81,9 +119,12 @@ export class EventService {
     return this.repository.saveEvent(event);
   }
 
-  async unpublishEvent(eventId) {
+  async unpublishEvent(eventId, organizerId) {
     const event = await this.repository.getEvent(eventId);
     if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+    if (event.organizerId !== organizerId) {
+      throw new DomainError('FORBIDDEN', 'You can only modify your own events');
+    }
     event.status = 'draft';
     return this.repository.saveEvent(event);
   }

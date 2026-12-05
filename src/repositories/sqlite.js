@@ -12,6 +12,33 @@ export class SQLiteRepository {
     ).run(userId, '');
   }
 
+  async saveUser(user) {
+    const result = this.database.prepare(`
+      INSERT INTO users (id, name, email, password_hash, role)
+      VALUES (?, '', ?, ?, ?)
+      ON CONFLICT(email) DO NOTHING
+    `).run(user.id, user.email, user.passwordHash, user.role);
+    if (result.changes === 0) {
+      throw new DomainError('EMAIL_TAKEN', 'An account with this email already exists');
+    }
+    return user;
+  }
+
+  async findUserByEmail(email) {
+    const row = this.database.prepare(`
+      SELECT id, email, password_hash, role
+      FROM users
+      WHERE email = ?
+    `).get(email);
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      email: row.email,
+      passwordHash: row.password_hash,
+      role: row.role,
+    };
+  }
+
   async saveEvent(event) {
     this.ensureUser(event.organizerId);
     this.database.prepare(`

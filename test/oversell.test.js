@@ -26,7 +26,7 @@ describe('SQLite overselling', () => {
         name: 'Last Seat',
         priceCents: 1000,
         capacity: 1,
-      });
+      }, 'organizer');
 
       const results = await Promise.all(Array.from({ length: 50 }, (_, index) =>
         bookingService.book(tier.id, `attendee-${index + 1}`, 1)

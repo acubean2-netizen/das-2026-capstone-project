@@ -1,9 +1,23 @@
 import { createStore } from '../domain/inventory.js';
 import { Queue } from '../domain/waitlistQueue.js';
+import { DomainError } from '../domain/errors.js';
 
 export class MemoryRepository {
   constructor() {
     this.store = createStore();
+    this.users = new Map();
+  }
+
+  async saveUser(user) {
+    if ([...this.users.values()].some((savedUser) => savedUser.email === user.email)) {
+      throw new DomainError('EMAIL_TAKEN', 'An account with this email already exists');
+    }
+    this.users.set(user.id, user);
+    return user;
+  }
+
+  async findUserByEmail(email) {
+    return [...this.users.values()].find((user) => user.email === email);
   }
 
   async saveEvent(event) {

@@ -6,8 +6,10 @@ import { Router } from './router.js';
 import { MemoryRepository } from '../repositories/memory.js';
 import { EventService } from '../services/eventService.js';
 import { BookingService } from '../services/bookingService.js';
+import { requireRole, requireUser } from './guards.js';
 import { MockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { DomainError } from '../domain/errors.js';
+import { AuthService } from '../services/authService.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,6 +37,8 @@ function sendError(res, statusCode, code, message) {
 
 function domainStatus(error) {
   if (error.code === 'VALIDATION' || error.code === 'BAD_JSON') return 400;
+  if (error.code === 'UNAUTHENTICATED' || error.code === 'INVALID_CREDENTIALS') return 401;
+  if (error.code === 'EMAIL_TAKEN') return 409;
   if (error.code === 'NOT_FOUND') return 404;
   if (error.code === 'FORBIDDEN') return 403;
   if (error.code === 'PAYMENT_DECLINED') return 402;
@@ -61,6 +65,7 @@ export function createApp({
   paymentGateway = new MockPaymentGateway(),
   eventService = new EventService(repository),
   bookingService = new BookingService(repository, paymentGateway),
+  authService = new AuthService(repository),
 } = {}) {
   const rootDir = publicDir
     ? path.resolve(publicDir)
@@ -71,21 +76,42 @@ export function createApp({
     sendJson(res, 200, { status: 'ok' });
   });
 
-  const userId = (req) => req.headers['x-user-id'];
+  router.post('/api/auth/signup', async (req, res) => {
+    const { user, token } = await authService.register(
+      req.body.email,
+      req.body.password,
+      req.body.role ?? 'attendee',
+    );
+    sendJson(res, 201, { user, token });
+  });
+  router.post('/api/auth/login', async (req, res) => {
+    const { user, token } = await authService.login(req.body.email, req.body.password);
+    sendJson(res, 200, { user, token });
+  });
+  router.get('/api/auth/me', requireUser, (req, res) => {
+    const { id, email, role } = req.user;
+    sendJson(res, 200, { id, email, role });
+  });
 
-  router.post('/api/events', async (req, res) => {
-    const event = await eventService.createEvent(req.body, userId(req));
+  router.get('/api/events/mine', requireUser, requireRole('organizer'), async (req, res) => {
+    sendJson(res, 200, await eventService.listOrganizerEvents(req.user.id));
+  });
+  router.get('/api/events/:id', async (req, res, params) => {
+    sendJson(res, 200, await eventService.getEvent(params.id));
+  });
+  router.post('/api/events', requireUser, requireRole('organizer'), async (req, res) => {
+    const event = await eventService.createEvent(req.body, req.user.id);
     sendJson(res, 201, event);
   });
-  router.post('/api/events/:id/tiers', async (req, res, params) => {
-    const tier = await eventService.addTier(params.id, req.body);
+  router.post('/api/events/:id/tiers', requireUser, requireRole('organizer'), async (req, res, params) => {
+    const tier = await eventService.addTier(params.id, req.body, req.user.id);
     sendJson(res, 201, tier);
   });
-  router.post('/api/events/:id/publish', async (req, res, params) => {
-    sendJson(res, 200, await eventService.publishEvent(params.id));
+  router.post('/api/events/:id/publish', requireUser, requireRole('organizer'), async (req, res, params) => {
+    sendJson(res, 200, await eventService.publishEvent(params.id, req.user.id));
   });
-  router.post('/api/events/:id/unpublish', async (req, res, params) => {
-    sendJson(res, 200, await eventService.unpublishEvent(params.id));
+  router.post('/api/events/:id/unpublish', requireUser, requireRole('organizer'), async (req, res, params) => {
+    sendJson(res, 200, await eventService.unpublishEvent(params.id, req.user.id));
   });
   router.get('/api/events', async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -101,16 +127,19 @@ export function createApp({
     const sortBy = url.searchParams.get('sortBy') ?? url.searchParams.get('sort') ?? 'date';
     sendJson(res, 200, await eventService.listEvents(criteria, sortBy));
   });
-  router.post('/api/bookings', async (req, res) => {
-    const booking = await bookingService.book(req.body.tierId, userId(req), req.body.quantity);
+  router.get('/api/bookings', requireUser, requireRole('attendee'), async (req, res) => {
+    sendJson(res, 200, await bookingService.listForUser(req.user.id));
+  });
+  router.post('/api/bookings', requireUser, requireRole('attendee'), async (req, res) => {
+    const booking = await bookingService.book(req.body.tierId, req.user.id, req.body.quantity);
     sendJson(res, 201, booking);
   });
-  router.post('/api/bookings/:reference/pay', async (req, res, params) => {
-    const booking = await bookingService.pay(params.reference, userId(req), req.body);
+  router.post('/api/bookings/:reference/pay', requireUser, requireRole('attendee'), async (req, res, params) => {
+    const booking = await bookingService.pay(params.reference, req.user.id, req.body);
     sendJson(res, 200, booking);
   });
-  router.post('/api/bookings/:reference/cancel', async (req, res, params) => {
-    const booking = await bookingService.cancel(params.reference, userId(req));
+  router.post('/api/bookings/:reference/cancel', requireUser, requireRole('attendee'), async (req, res, params) => {
+    const booking = await bookingService.cancel(params.reference, req.user.id);
     sendJson(res, 200, booking);
   });
 

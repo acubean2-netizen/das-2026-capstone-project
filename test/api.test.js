@@ -1,6 +1,9 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/http/app.js';
+import { signToken } from '../src/lib/token.js';
+
+process.env.JWT_SECRET ??= 'api-test-secret';
 
 const servers = [];
 
@@ -12,12 +15,18 @@ async function startApp() {
 }
 
 async function api(baseUrl, method, requestPath, body, userId = 'ada') {
+  const headers = { 'Content-Type': 'application/json' };
+  if (userId !== '') {
+    const role = userId.startsWith('organizer') ? 'organizer' : 'attendee';
+    headers.Authorization = `Bearer ${signToken({
+      id: userId,
+      email: `${userId}@example.test`,
+      role,
+    })}`;
+  }
   const response = await fetch(`${baseUrl}${requestPath}`, {
     method,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-user-id': userId,
-    },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() };
@@ -29,6 +38,38 @@ afterEach(async () => {
 });
 
 describe('Build 4 REST API', () => {
+  it('requires authentication and the organizer role for event creation', async () => {
+    const baseUrl = await startApp();
+    const forbidden = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Attendee Event',
+      city: 'Lagos',
+      startsAt: '2026-12-05',
+    });
+    assert.equal(forbidden.status, 403);
+    assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Organizer Event',
+      city: 'Lagos',
+      startsAt: '2026-12-05',
+    }, 'organizer-1');
+    assert.equal(created.status, 201);
+  });
+
+  it('prevents an organizer from changing another organizer’s event', async () => {
+    const baseUrl = await startApp();
+    const created = await api(baseUrl, 'POST', '/api/events', {
+      title: 'Private Draft',
+      city: 'Lagos',
+      startsAt: '2026-12-05',
+    }, 'organizer-1');
+
+    const forbidden = await api(baseUrl, 'POST',
+      `/api/events/${created.body.id}/publish`, {}, 'organizer-2');
+    assert.equal(forbidden.status, 403);
+    assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  });
+
   it('creates, publishes, searches, books, and pays through real HTTP routes', async () => {
     const baseUrl = await startApp();
     const created = await api(baseUrl, 'POST', '/api/events', {
@@ -124,8 +165,8 @@ describe('Build 4 REST API', () => {
 
     const wrongUser = await api(baseUrl, 'POST',
       `/api/bookings/${booking.body.reference}/pay`, {}, 'bayo');
-    assert.equal(wrongUser.status, 403);
-    assert.equal(wrongUser.body.error.code, 'FORBIDDEN');
+    assert.equal(wrongUser.status, 404);
+    assert.equal(wrongUser.body.error.code, 'NOT_FOUND');
 
     await api(baseUrl, 'POST',
       `/api/bookings/${booking.body.reference}/pay`, {}, 'ada');
@@ -142,8 +183,8 @@ describe('Build 4 REST API', () => {
       city: 'Lagos',
       startsAt: '2026-12-08',
     }, '');
-    assert.equal(missingUser.status, 400);
-    assert.equal(missingUser.body.error.code, 'VALIDATION');
+    assert.equal(missingUser.status, 401);
+    assert.equal(missingUser.body.error.code, 'UNAUTHENTICATED');
 
     const created = await api(baseUrl, 'POST', '/api/events', {
       title: 'Capacity Test',

@@ -12,7 +12,7 @@ export class BookingService {
 
   async book(tierId, userId, quantity) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_TICKETS_PER_BOOKING) {
       throw new DomainError('VALIDATION', `quantity must be between 1 and ${MAX_TICKETS_PER_BOOKING}`);
@@ -49,14 +49,42 @@ export class BookingService {
     return booking;
   }
 
+  async listForUser(userId) {
+    if (typeof userId !== 'string' || userId.trim() === '') {
+      throw new DomainError('VALIDATION', 'User ID is required');
+    }
+    const bookings = await this.repository.listBookings();
+    return Promise.all(bookings
+      .filter((booking) => booking.userId === userId.trim())
+      .map(async (booking) => {
+        const tier = await this.repository.getTier(booking.tierId);
+        if (!tier) throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+        const event = await this.repository.getEvent(tier.eventId);
+        if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+        const { userId: _userId, ...safeBooking } = booking;
+        return {
+          ...safeBooking,
+          event: {
+            id: event.id,
+            title: event.title,
+            startsAt: event.startsAt,
+          },
+          tier: {
+            id: tier.id,
+            name: tier.name,
+          },
+        };
+      }));
+  }
+
   async pay(reference, userId, payment = {}) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     const booking = await this.repository.getBookingByReference(reference);
     if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
     if (booking.userId !== userId.trim()) {
-      throw new DomainError('FORBIDDEN', 'You can only pay for your own booking');
+      throw new DomainError('NOT_FOUND', 'Booking not found');
     }
     if (booking.status === 'paid') {
       throw new DomainError('INVALID_TRANSITION', 'Booking is already paid');
@@ -79,12 +107,12 @@ export class BookingService {
 
   async cancel(reference, userId) {
     if (typeof userId !== 'string' || userId.trim() === '') {
-      throw new DomainError('VALIDATION', 'x-user-id is required');
+      throw new DomainError('VALIDATION', 'User ID is required');
     }
     const booking = await this.repository.getBookingByReference(reference);
     if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
     if (booking.userId !== userId.trim()) {
-      throw new DomainError('FORBIDDEN', 'You can only cancel your own booking');
+      throw new DomainError('NOT_FOUND', 'Booking not found');
     }
     if (booking.status !== 'pending') {
       throw new DomainError('INVALID_TRANSITION', `Cannot cancel a ${booking.status} booking`);
