@@ -1,31 +1,63 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBooking, getEvent, listEvents, pay } from '../public/js/api.js';
+import {
+  clearToken,
+  createEvent,
+  listEvents,
+  setToken,
+} from '../public/js/api.js';
 
-test('mock event list filters and sorts published event summaries', async () => {
-  const events = await listEvents({ q: 'JAZZ', city: 'abuja' }, 'price');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].title, 'Abuja Jazz Night');
-  assert.equal(events[0].minPriceCents, 350000);
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  clearToken();
 });
 
-test('event details include a clearly sold-out tier', async () => {
-  const event = await getEvent('event-lagos-tech');
-  const soldOut = event.tiers.find((tier) => tier.seatsLeft === 0);
-  assert.equal(soldOut.name, 'VIP');
-  assert.equal(soldOut.capacity, soldOut.sold);
+test('public event search uses fetch without attaching a session token', async () => {
+  clearToken();
+  const calls = [];
+  globalThis.fetch = async (path, options) => {
+    calls.push({ path, options });
+    return {
+      ok: true,
+      text: async () => JSON.stringify([{ id: 'event-1', title: 'Jazz' }]),
+    };
+  };
+
+  const events = await listEvents({ q: 'jazz', city: 'Abuja' }, 'price');
+
+  assert.equal(events[0].title, 'Jazz');
+  assert.equal(calls[0].path, '/api/events?q=jazz&city=Abuja&sort=price');
+  assert.equal(calls[0].options.headers.Authorization, undefined);
 });
 
-test('a declined mock payment keeps the booking pending for a successful retry', async () => {
-  const booking = await createBooking('tier-lagos-general', 1);
-  await assert.rejects(pay(booking.reference, { mockCard: 'declined' }), {
-    code: 'PAYMENT_DECLINED',
+test('protected API requests send a bearer token and JSON body', async () => {
+  setToken('signed-session-token');
+  let call;
+  globalThis.fetch = async (path, options) => {
+    call = { path, options };
+    return { ok: true, text: async () => '{"id":"event-1"}' };
+  };
+
+  await createEvent({ title: 'Meetup', city: 'Lagos' });
+
+  assert.equal(call.path, '/api/events');
+  assert.equal(call.options.headers.Authorization, 'Bearer signed-session-token');
+  assert.equal(call.options.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(call.options.body), { title: 'Meetup', city: 'Lagos' });
+});
+
+test('API errors preserve the server code and message', async () => {
+  globalThis.fetch = async () => ({
+    ok: false,
+    text: async () => JSON.stringify({
+      error: { code: 'UNAUTHENTICATED', message: 'Authentication is required' },
+    }),
   });
-  const paid = await pay(booking.reference, { mockCard: 'success' });
-  assert.equal(paid.status, 'paid');
-});
 
-test('mock booking enforces quantity and available-seat limits', async () => {
-  await assert.rejects(createBooking('tier-lagos-general', 11), { code: 'VALIDATION' });
-  await assert.rejects(createBooking('tier-abuja-standard', 1), { code: 'SOLD_OUT' });
+  await assert.rejects(listEvents(), {
+    code: 'UNAUTHENTICATED',
+    message: 'Authentication is required',
+  });
 });

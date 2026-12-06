@@ -53,6 +53,12 @@ button, input, select {
   text-decoration: none;
 }
 
+.site-header nav {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
 .page-shell {
   width: min(1120px, calc(100% - 48px));
   min-height: calc(100vh - 144px);
@@ -309,6 +315,42 @@ button, input, select {
   text-align: center;
 }
 
+.page-intro { margin-bottom: 28px; }
+.page-intro h1 { margin: 8px 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -0.05em; }
+.page-intro .button { margin-top: 16px; }
+.account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.account-form, .create-event-form {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--white);
+}
+.account-form h2, .create-event-form h2 { margin: 0; }
+.form-message { color: var(--green); font-weight: 650; }
+.account-form .form-feedback, .create-event-form .form-feedback { margin: 0; }
+.booking-list, .organizer-event-list { display: grid; gap: 16px; }
+.booking-card, .organizer-event {
+  display: grid;
+  gap: 18px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--white);
+}
+.booking-card h2, .organizer-event h2 { margin: 7px 0; }
+.booking-details { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.booking-details dt { color: var(--muted); font-size: 0.8rem; }
+.booking-details dd { margin: 5px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.event-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.event-heading h2 { margin-bottom: 5px; }
+.event-heading p { margin-top: 4px; }
+.organizer-event h3 { margin: 0; font-size: 1rem; }
+.tier-list { margin: 0; padding-left: 20px; color: var(--muted); }
+.tier-form { display: grid; grid-template-columns: 2fr 1fr 1fr auto; align-items: end; gap: 12px; }
+.create-event-form { max-width: 760px; }
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -322,13 +364,20 @@ button, input, select {
 @media (max-width: 800px) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .event-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .booking-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tier-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 560px) {
-  .site-header { height: 62px; padding: 0 20px; }
+  .site-header { min-height: 62px; height: auto; padding: 12px 20px; gap: 12px; }
+  .site-header nav { flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; }
+  .site-header nav a { font-size: 0.78rem; }
   .page-shell { width: min(100% - 32px, 1120px); padding-top: 26px; }
   .hero { padding: 34px 24px; }
   .filters, .event-grid { grid-template-columns: 1fr; }
+  .account-grid { grid-template-columns: 1fr; }
+  .event-heading { align-items: stretch; flex-direction: column; }
+  .tier-form { grid-template-columns: 1fr; }
   .tier-actions { align-items: stretch; flex-direction: column; }
   .quantity-field { width: 100%; }
   .tier-actions .button { width: 100%; }

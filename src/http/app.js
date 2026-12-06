@@ -9,6 +9,7 @@ import { BookingService } from '../services/bookingService.js';
 import { requireRole, requireUser } from './guards.js';
 import { MockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { DomainError } from '../domain/errors.js';
+import { AuthService } from '../services/authService.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -64,6 +65,7 @@ export function createApp({
   paymentGateway = new MockPaymentGateway(),
   eventService = new EventService(repository),
   bookingService = new BookingService(repository, paymentGateway),
+  authService = new AuthService(repository),
 } = {}) {
   const rootDir = publicDir
     ? path.resolve(publicDir)
@@ -74,6 +76,29 @@ export function createApp({
     sendJson(res, 200, { status: 'ok' });
   });
 
+  router.post('/api/auth/signup', async (req, res) => {
+    const { user, token } = await authService.register(
+      req.body.email,
+      req.body.password,
+      req.body.role ?? 'attendee',
+    );
+    sendJson(res, 201, { user, token });
+  });
+  router.post('/api/auth/login', async (req, res) => {
+    const { user, token } = await authService.login(req.body.email, req.body.password);
+    sendJson(res, 200, { user, token });
+  });
+  router.get('/api/auth/me', requireUser, (req, res) => {
+    const { id, email, role } = req.user;
+    sendJson(res, 200, { id, email, role });
+  });
+
+  router.get('/api/events/mine', requireUser, requireRole('organizer'), async (req, res) => {
+    sendJson(res, 200, await eventService.listOrganizerEvents(req.user.id));
+  });
+  router.get('/api/events/:id', async (req, res, params) => {
+    sendJson(res, 200, await eventService.getEvent(params.id));
+  });
   router.post('/api/events', requireUser, requireRole('organizer'), async (req, res) => {
     const event = await eventService.createEvent(req.body, req.user.id);
     sendJson(res, 201, event);
@@ -101,6 +126,9 @@ export function createApp({
     };
     const sortBy = url.searchParams.get('sortBy') ?? url.searchParams.get('sort') ?? 'date';
     sendJson(res, 200, await eventService.listEvents(criteria, sortBy));
+  });
+  router.get('/api/bookings', requireUser, requireRole('attendee'), async (req, res) => {
+    sendJson(res, 200, await bookingService.listForUser(req.user.id));
   });
   router.post('/api/bookings', requireUser, requireRole('attendee'), async (req, res) => {
     const booking = await bookingService.book(req.body.tierId, req.user.id, req.body.quantity);

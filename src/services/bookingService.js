@@ -49,6 +49,34 @@ export class BookingService {
     return booking;
   }
 
+  async listForUser(userId) {
+    if (typeof userId !== 'string' || userId.trim() === '') {
+      throw new DomainError('VALIDATION', 'User ID is required');
+    }
+    const bookings = await this.repository.listBookings();
+    return Promise.all(bookings
+      .filter((booking) => booking.userId === userId.trim())
+      .map(async (booking) => {
+        const tier = await this.repository.getTier(booking.tierId);
+        if (!tier) throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+        const event = await this.repository.getEvent(tier.eventId);
+        if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+        const { userId: _userId, ...safeBooking } = booking;
+        return {
+          ...safeBooking,
+          event: {
+            id: event.id,
+            title: event.title,
+            startsAt: event.startsAt,
+          },
+          tier: {
+            id: tier.id,
+            name: tier.name,
+          },
+        };
+      }));
+  }
+
   async pay(reference, userId, payment = {}) {
     if (typeof userId !== 'string' || userId.trim() === '') {
       throw new DomainError('VALIDATION', 'User ID is required');

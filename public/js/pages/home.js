@@ -58,6 +58,8 @@ function buildPage() {
   const updateResults = async () => {
     const criteria = { q: search.value, city: city.value || undefined };
     if (maxPrice.value !== '') criteria.maxPriceCents = Math.round(Number(maxPrice.value) * 100);
+    status.textContent = 'Loading events…';
+    results.replaceChildren(el('p', { className: 'loading-message', role: 'status' }, 'Loading events…'));
     try {
       const events = await listEvents(criteria, sort.value);
       render(events, results);

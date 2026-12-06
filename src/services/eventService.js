@@ -36,6 +36,38 @@ export class EventService {
     this.repository = repository;
   }
 
+  async getEvent(eventId) {
+    const event = await this.repository.getEvent(eventId);
+    if (!event || event.status !== 'published') {
+      throw new DomainError('NOT_FOUND', 'Event not found');
+    }
+    const tiers = await this.repository.listTiers(eventId);
+    return {
+      id: event.id,
+      title: event.title,
+      city: event.city,
+      venue: event.venue,
+      startsAt: event.startsAt,
+      status: event.status,
+      tiers: tiers.map((tier) => ({
+        ...tier,
+        seatsLeft: tier.capacity - tier.sold,
+      })),
+    };
+  }
+
+  async listOrganizerEvents(organizerId) {
+    const events = await this.repository.listEvents();
+    const ownEvents = events.filter((event) => event.organizerId === organizerId);
+    return Promise.all(ownEvents.map(async (event) => ({
+      ...event,
+      tiers: (await this.repository.listTiers(event.id)).map((tier) => ({
+        ...tier,
+        seatsLeft: tier.capacity - tier.sold,
+      })),
+    })));
+  }
+
   async createEvent({ title, city, venue = '', startsAt }, organizerId) {
     if (typeof organizerId !== 'string' || organizerId.trim() === '') {
       throw new DomainError('VALIDATION', 'User ID is required');
