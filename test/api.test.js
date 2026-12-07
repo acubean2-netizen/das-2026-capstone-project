@@ -145,12 +145,12 @@ describe('Build 4 REST API', () => {
     assert.equal(retry.body.status, 'paid');
   });
 
-  it('only lets the owner pay and refuses cancelling a paid booking', async () => {
+  it('only lets the owner pay and refunds a paid booking once', async () => {
     const baseUrl = await startApp();
     const created = await api(baseUrl, 'POST', '/api/events', {
       title: 'Ownership Test',
       city: 'Lagos',
-      startsAt: '2026-12-07',
+      startsAt: '2030-01-01',
     }, 'organizer');
     const tier = await api(baseUrl, 'POST', `/api/events/${created.body.id}/tiers`, {
       name: 'VIP',
@@ -172,8 +172,19 @@ describe('Build 4 REST API', () => {
       `/api/bookings/${booking.body.reference}/pay`, {}, 'ada');
     const cancelPaid = await api(baseUrl, 'POST',
       `/api/bookings/${booking.body.reference}/cancel`, undefined, 'ada');
-    assert.equal(cancelPaid.status, 409);
-    assert.equal(cancelPaid.body.error.code, 'INVALID_TRANSITION');
+    assert.equal(cancelPaid.status, 200);
+    assert.equal(cancelPaid.body.status, 'refunded');
+    assert.equal(cancelPaid.body.refundCents, booking.body.amountCents);
+
+    const eventAfterCancel = await api(baseUrl, 'GET',
+      `/api/events/${created.body.id}`);
+    assert.equal(eventAfterCancel.body.tiers[0].sold, 0);
+    assert.equal(eventAfterCancel.body.tiers[0].seatsLeft, 1);
+
+    const cancelAgain = await api(baseUrl, 'POST',
+      `/api/bookings/${booking.body.reference}/cancel`, undefined, 'ada');
+    assert.equal(cancelAgain.status, 409);
+    assert.equal(cancelAgain.body.error.code, 'INVALID_TRANSITION');
   });
 
   it('returns sold-out, validation, and unpaid-cancellation responses', async () => {

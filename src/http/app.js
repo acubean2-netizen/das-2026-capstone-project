@@ -10,6 +10,7 @@ import { requireRole, requireUser } from './guards.js';
 import { MockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { DomainError } from '../domain/errors.js';
 import { AuthService } from '../services/authService.js';
+import { Clock } from '../lib/clock.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -44,6 +45,7 @@ function domainStatus(error) {
   if (error.code === 'PAYMENT_DECLINED') return 402;
   if (error.code === 'SOLD_OUT'
     || error.code === 'INVALID_STATE'
+    || error.code === 'EVENT_STARTED'
     || error.code === 'INVALID_TRANSITION') return 409;
   return 500;
 }
@@ -64,7 +66,8 @@ export function createApp({
   repository = new MemoryRepository(),
   paymentGateway = new MockPaymentGateway(),
   eventService = new EventService(repository),
-  bookingService = new BookingService(repository, paymentGateway),
+  clock = new Clock(),
+  bookingService = new BookingService(repository, paymentGateway, clock),
   authService = new AuthService(repository),
 } = {}) {
   const rootDir = publicDir

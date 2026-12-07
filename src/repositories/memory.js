@@ -53,6 +53,26 @@ export class MemoryRepository {
     return booking;
   }
 
+  async compareAndSetBookingStatus(reference, expectedStatus, nextStatus) {
+    const booking = await this.getBookingByReference(reference);
+    if (!booking || booking.status !== expectedStatus) return false;
+    booking.status = nextStatus;
+    await this.saveBooking(booking);
+    return true;
+  }
+
+  async transitionBookingStatus(reference, expectedStatus, nextStatus) {
+    return this.compareAndSetBookingStatus(reference, expectedStatus, nextStatus);
+  }
+
+  async releaseSeats(tierId, quantity) {
+    const tier = await this.getTier(tierId);
+    if (!tier || tier.sold < quantity) return false;
+    tier.sold -= quantity;
+    await this.saveTier(tier);
+    return true;
+  }
+
   async getBooking(id) {
     return this.store.bookings.get(id);
   }

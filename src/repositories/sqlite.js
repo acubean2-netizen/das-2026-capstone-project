@@ -143,6 +143,15 @@ export class SQLiteRepository {
     return this.getTier(tierId);
   }
 
+  async releaseSeats(tierId, quantity) {
+    const result = this.database.prepare(`
+      UPDATE ticket_tiers
+      SET sold = sold - ?
+      WHERE id = ? AND sold >= ?
+    `).run(quantity, tierId, quantity);
+    return result.changes === 1;
+  }
+
   async listTiers(eventId) {
     const rows = eventId
       ? this.database.prepare(`
@@ -225,6 +234,19 @@ export class SQLiteRepository {
       WHERE reference = ?
     `).get(reference);
     return this.rowToBooking(row);
+  }
+
+  async compareAndSetBookingStatus(reference, expectedStatus, nextStatus) {
+    const result = this.database.prepare(`
+      UPDATE bookings
+      SET status = ?
+      WHERE reference = ? AND status = ?
+    `).run(nextStatus, reference, expectedStatus);
+    return result.changes === 1;
+  }
+
+  async transitionBookingStatus(reference, expectedStatus, nextStatus) {
+    return this.compareAndSetBookingStatus(reference, expectedStatus, nextStatus);
   }
 
   async listBookings() {
