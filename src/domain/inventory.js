@@ -19,6 +19,7 @@ export function createStore() {
     bookings: new Map(), // bookingId -> booking
     bookingsByReference: new Map(), // reference -> booking  (hash map = O(1) lookup)
     waitlists: new Map(), // tierId -> Queue
+    waitlistOffers: new Map(),
   };
 }
 

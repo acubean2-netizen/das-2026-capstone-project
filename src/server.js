@@ -7,7 +7,18 @@ export function startServer(options = {}) {
   const port = options.port ?? getPort();
   const host = options.host ?? '127.0.0.1';
   const repository = options.repository ?? createSQLiteRepository();
-  const server = createApp({ ...options, repository });
+  const clock = options.clock;
+  const server = createApp({ ...options, repository, clock });
+  const maintenanceInterval = setInterval(() => {
+    import('./jobs/maintenance.js').then(({ runMaintenance }) => {
+      const seatService = server.__seatService;
+      const waitlistService = server.__waitlistService;
+      if (seatService && waitlistService) {
+        runMaintenance({ repository, clock: clock ?? (server.__clock), seatService, waitlistService });
+      }
+    }).catch(() => {});
+  }, options.maintenanceIntervalMs ?? 30 * 1000);
+  server.on('close', () => clearInterval(maintenanceInterval));
   server.listen(port, host, () => {
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : port;

@@ -5,12 +5,14 @@ import { calculateRefund } from '../domain/refundPolicy.js';
 import { Clock } from '../lib/clock.js';
 
 export const MAX_TICKETS_PER_BOOKING = 10;
+export const HOLD_TIME_MS = 10 * 60 * 1000;
 
 export class BookingService {
   constructor(repository, paymentGateway, clock = new Clock()) {
     this.repository = repository;
     this.paymentGateway = paymentGateway;
     this.clock = clock;
+    this.onSeatsFreed = undefined;
   }
 
   async book(tierId, userId, quantity) {
@@ -46,7 +48,8 @@ export class BookingService {
       quantity,
       amountCents: tier.priceCents * quantity,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt: this.clock.now().toISOString(),
+      expiresAt: new Date(this.clock.now().getTime() + HOLD_TIME_MS).toISOString(),
     };
     await this.repository.saveBooking(booking);
     return booking;
@@ -91,6 +94,34 @@ export class BookingService {
     }
     if (booking.status === 'paid') {
       throw new DomainError('INVALID_TRANSITION', 'Booking is already paid');
+    }
+    if (booking.status === 'cancelled') {
+      const createdAt = new Date(booking.createdAt);
+      const now = this.clock.now();
+      if (!Number.isNaN(createdAt.getTime())
+        && now.getTime() - createdAt.getTime() > HOLD_TIME_MS) {
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
+    }
+    if (booking.status === 'pending') {
+      const createdAt = new Date(booking.createdAt);
+      const now = this.clock.now();
+      if (!Number.isNaN(createdAt.getTime())
+        && now.getTime() - createdAt.getTime() > HOLD_TIME_MS) {
+        if (typeof this.repository.compareAndSetBookingStatus === 'function') {
+          await this.repository.compareAndSetBookingStatus(reference, 'pending', 'cancelled');
+        } else {
+          booking.status = 'cancelled';
+          await this.repository.saveBooking(booking);
+        }
+        if (typeof this.repository.releaseSeats === 'function') {
+          await this.repository.releaseSeats(booking.tierId, booking.quantity);
+        }
+        if (typeof this.onSeatsFreed === 'function') {
+          await this.onSeatsFreed(booking.tierId);
+        }
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
     }
     assertTransition(booking.status, 'paid');
 
@@ -176,6 +207,9 @@ export class BookingService {
     }
     if (!released) {
       throw new DomainError('INVALID_STATE', 'Booking seats could not be released');
+    }
+    if (typeof this.onSeatsFreed === 'function') {
+      await this.onSeatsFreed(booking.tierId);
     }
 
     booking.status = nextStatus;

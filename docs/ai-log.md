@@ -71,3 +71,8 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Add a controllable clock, the pure refund policy, compare-and-set paid cancellation, exactly-once seat release and refund, boundary tests and cancellation replay tests. Do not add waitlists, maintenance or UI, and do not change existing tests.
 - **What came back:** Clock and refund-policy modules, gateway refund support, repository compare-and-set/release methods, service cancellation logic, SQLite schema migration support, and focused refund/cancellation tests.
 - **What was wrong (or "nothing"):** Existing `test/api.test.js` still contains a paid-cancellation assertion that expects `INVALID_TRANSITION`, which directly conflicts with the Build 8 paid-refund requirement. I did not change or weaken that existing test; the implementation follows the new requirement and I will report the suite conflict after running `npm test`.
+
+### Prompt 2: Waitlist offers, maintenance expiry, and UI
+- **What I asked:** Implement timed waitlist offers and join/accept routes, maintenance expiration with exactly-once seat release and `BOOKING_EXPIRED`, plus refund previews, waitlist join actions, and offer countdown/accept UI.
+- **What came back:** Seat and waitlist services, maintenance job, new API routes, clock-controlled booking hold fields, UI API helpers and ticket/event controls, with focused waitlist and maintenance tests.
+- **What was wrong (or "nothing"):** The first implementation needed careful expired-offer handling so that an expired offer does not release a seat already held or passed to the next person. The accept path now distinguishes an already-expired offer from a deadline-expired active offer and does not double-release seats.
