@@ -1,4 +1,10 @@
-import { listMyBookings } from '../api.js';
+import {
+  acceptWaitlistOffer,
+  cancelBooking,
+  listMyBookings,
+  listWaitlistOffers,
+  previewRefund,
+} from '../api.js';
 import { currentUser, logout } from '../session.js';
 import { el, formatEventDate, formatPrice } from '../ui.js';
 
@@ -13,6 +19,26 @@ function showError(message) {
 }
 
 function bookingCard(booking) {
+  const actions = [];
+  if (booking.status === 'paid') {
+    const cancelButton = el('button', {
+      className: 'button button-secondary',
+      type: 'button',
+      onclick: async () => {
+        try {
+          const preview = await previewRefund(booking.reference);
+          if (!window.confirm(`Refund amount: ${formatPrice(preview.refundCents)}. Confirm cancellation?`)) return;
+          cancelButton.disabled = true;
+          await cancelBooking(booking.reference);
+          window.location.reload();
+        } catch (error) {
+          cancelButton.disabled = false;
+          window.alert(error.message);
+        }
+      },
+    }, 'Cancel and request refund');
+    actions.push(cancelButton);
+  }
   return el('article', { className: 'booking-card' }, [
     el('div', {}, [
       el('p', { className: 'eyebrow' }, booking.status),
@@ -25,7 +51,42 @@ function bookingCard(booking) {
       el('div', {}, [el('dt', {}, 'Booking reference'), el('dd', {}, booking.reference)]),
       el('div', {}, [el('dt', {}, 'Total'), el('dd', {}, formatPrice(booking.amountCents))]),
     ]),
+    ...actions,
   ]);
+}
+
+function offerCard(offer) {
+  if (offer.status !== 'offered') return null;
+  const countdown = el('strong', { className: 'countdown', 'aria-live': 'polite' });
+  const acceptButton = el('button', {
+    className: 'button',
+    type: 'button',
+  }, 'Accept');
+  const card = el('article', { className: 'booking-card' }, [
+    el('p', { className: 'eyebrow' }, 'Waitlist offer'),
+    el('p', {}, 'Time remaining: ', countdown),
+    acceptButton,
+  ]);
+  acceptButton.onclick = async () => {
+    try {
+      acceptButton.disabled = true;
+      await acceptWaitlistOffer(offer.id);
+      window.location.reload();
+    } catch (error) {
+      acceptButton.disabled = false;
+      window.alert(error.message);
+    }
+  };
+  const updateCountdown = () => {
+    const remaining = Math.max(0, Date.parse(offer.expiresAt) - Date.now());
+    const minutes = Math.floor(remaining / 60000);
+    const seconds = Math.floor((remaining % 60000) / 1000);
+    countdown.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    if (remaining === 0) acceptButton.disabled = true;
+  };
+  updateCountdown();
+  window.setInterval(updateCountdown, 1000);
+  return card;
 }
 
 async function loadPage() {
@@ -45,6 +106,7 @@ async function loadPage() {
     }
 
     const bookings = await listMyBookings();
+    const offers = await listWaitlistOffers();
     app.replaceChildren(
       el('section', { className: 'page-intro' }, [
         el('p', { className: 'eyebrow' }, 'Your account'),
@@ -63,6 +125,10 @@ async function loadPage() {
         ? el('section', { className: 'booking-list', 'aria-label': 'Your bookings' },
           bookings.map(bookingCard))
         : el('p', { className: 'empty-state', role: 'status' }, 'You have no bookings yet.'),
+      offers.some((offer) => offer.status === 'offered')
+        ? el('section', { className: 'booking-list', 'aria-label': 'Waitlist offers' },
+          offers.map(offerCard).filter((card) => card))
+        : null,
     );
   } catch (error) {
     showError(error.message);

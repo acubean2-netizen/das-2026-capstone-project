@@ -1,13 +1,18 @@
 import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
 import { assertTransition } from '../domain/bookingStateMachine.js';
+import { calculateRefund } from '../domain/refundPolicy.js';
+import { Clock } from '../lib/clock.js';
 
 export const MAX_TICKETS_PER_BOOKING = 10;
+export const HOLD_TIME_MS = 10 * 60 * 1000;
 
 export class BookingService {
-  constructor(repository, paymentGateway) {
+  constructor(repository, paymentGateway, clock = new Clock()) {
     this.repository = repository;
     this.paymentGateway = paymentGateway;
+    this.clock = clock;
+    this.onSeatsFreed = undefined;
   }
 
   async book(tierId, userId, quantity) {
@@ -43,7 +48,8 @@ export class BookingService {
       quantity,
       amountCents: tier.priceCents * quantity,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt: this.clock.now().toISOString(),
+      expiresAt: new Date(this.clock.now().getTime() + HOLD_TIME_MS).toISOString(),
     };
     await this.repository.saveBooking(booking);
     return booking;
@@ -89,6 +95,34 @@ export class BookingService {
     if (booking.status === 'paid') {
       throw new DomainError('INVALID_TRANSITION', 'Booking is already paid');
     }
+    if (booking.status === 'cancelled') {
+      const createdAt = new Date(booking.createdAt);
+      const now = this.clock.now();
+      if (!Number.isNaN(createdAt.getTime())
+        && now.getTime() - createdAt.getTime() > HOLD_TIME_MS) {
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
+    }
+    if (booking.status === 'pending') {
+      const createdAt = new Date(booking.createdAt);
+      const now = this.clock.now();
+      if (!Number.isNaN(createdAt.getTime())
+        && now.getTime() - createdAt.getTime() > HOLD_TIME_MS) {
+        if (typeof this.repository.compareAndSetBookingStatus === 'function') {
+          await this.repository.compareAndSetBookingStatus(reference, 'pending', 'cancelled');
+        } else {
+          booking.status = 'cancelled';
+          await this.repository.saveBooking(booking);
+        }
+        if (typeof this.repository.releaseSeats === 'function') {
+          await this.repository.releaseSeats(booking.tierId, booking.quantity);
+        }
+        if (typeof this.onSeatsFreed === 'function') {
+          await this.onSeatsFreed(booking.tierId);
+        }
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
+    }
     assertTransition(booking.status, 'paid');
 
     const result = await this.paymentGateway.charge({
@@ -114,15 +148,72 @@ export class BookingService {
     if (booking.userId !== userId.trim()) {
       throw new DomainError('NOT_FOUND', 'Booking not found');
     }
-    if (booking.status !== 'pending') {
+    if (booking.status !== 'pending' && booking.status !== 'paid') {
       throw new DomainError('INVALID_TRANSITION', `Cannot cancel a ${booking.status} booking`);
     }
-    assertTransition(booking.status, 'cancelled');
+    const originalStatus = booking.status;
+    const nextStatus = originalStatus === 'paid' ? 'refunded' : 'cancelled';
+    assertTransition(originalStatus, nextStatus);
 
-    const tier = await this.repository.getTier(booking.tierId);
-    tier.sold -= booking.quantity;
-    await this.repository.saveTier(tier);
-    booking.status = 'cancelled';
+    let refundCents = 0;
+    if (originalStatus === 'paid') {
+      const tier = await this.repository.getTier(booking.tierId);
+      if (!tier) throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+      const event = await this.repository.getEvent(tier.eventId);
+      if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
+      refundCents = calculateRefund({
+        amountCents: booking.amountCents,
+        startsAt: event.startsAt,
+        now: this.clock.now(),
+      });
+    }
+
+    if (typeof this.repository.compareAndSetBookingStatus === 'function') {
+      const changed = await this.repository.compareAndSetBookingStatus(
+        reference,
+        originalStatus,
+        nextStatus,
+      );
+      if (!changed) {
+        throw new DomainError('INVALID_TRANSITION', `Cannot cancel a ${booking.status} booking`);
+      }
+    } else {
+      booking.status = nextStatus;
+      await this.repository.saveBooking(booking);
+    }
+
+    if (originalStatus === 'paid') {
+      if (typeof this.paymentGateway?.refund === 'function') {
+        const refund = await this.paymentGateway.refund({
+          amountCents: refundCents,
+          bookingReference: reference,
+        });
+        if (!refund?.success) {
+          throw new DomainError('REFUND_FAILED', 'Mock refund failed');
+        }
+      }
+    }
+
+    let released = false;
+    if (typeof this.repository.releaseSeats === 'function') {
+      released = await this.repository.releaseSeats(booking.tierId, booking.quantity);
+    } else {
+      const tier = await this.repository.getTier(booking.tierId);
+      if (tier && tier.sold >= booking.quantity) {
+        tier.sold -= booking.quantity;
+        await this.repository.saveTier(tier);
+        released = true;
+      }
+    }
+    if (!released) {
+      throw new DomainError('INVALID_STATE', 'Booking seats could not be released');
+    }
+    if (typeof this.onSeatsFreed === 'function') {
+      await this.onSeatsFreed(booking.tierId);
+    }
+
+    booking.status = nextStatus;
+    if (booking.status === 'refunded') booking.refundCents = refundCents;
     await this.repository.saveBooking(booking);
     return booking;
   }

@@ -118,6 +118,33 @@ export function listMyBookings() {
   return request('/api/bookings');
 }
 
+export function previewRefund(reference) {
+  return request(`/api/bookings/${encodeURIComponent(reference)}/refund`);
+}
+
+export function cancelBooking(reference) {
+  return request(`/api/bookings/${encodeURIComponent(reference)}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export function joinWaitlist(tierId, quantity = 1) {
+  return request('/api/waitlist', {
+    method: 'POST',
+    body: { tierId, quantity },
+  });
+}
+
+export function listWaitlistOffers() {
+  return request('/api/waitlist/offers');
+}
+
+export function acceptWaitlistOffer(offerId) {
+  return request(`/api/waitlist/offers/${encodeURIComponent(offerId)}/accept`, {
+    method: 'POST',
+  });
+}
+
 export function createEvent(details) {
   return request('/api/events', { method: 'POST', body: details });
 }

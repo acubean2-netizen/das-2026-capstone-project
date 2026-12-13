@@ -1,4 +1,4 @@
-import { createBooking, getEvent, pay } from '../api.js';
+import { createBooking, getEvent, joinWaitlist, pay } from '../api.js';
 import { el, formatEventDate, formatPrice } from '../ui.js';
 
 const app = document.querySelector('#app');
@@ -63,6 +63,20 @@ function tierCard(tier, event, checkout) {
         quantity,
       ]),
       buyButton,
+      soldOut
+        ? el('button', {
+            className: 'button button-secondary',
+            type: 'button',
+            onclick: async () => {
+              try {
+                await joinWaitlist(tier.id, 1);
+                showError(feedback, 'You joined the waitlist.');
+              } catch (error) {
+                showError(feedback, error.message);
+              }
+            },
+          }, 'Join waitlist')
+        : null,
     ]),
     feedback,
   ]);

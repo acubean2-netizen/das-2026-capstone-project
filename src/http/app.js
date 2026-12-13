@@ -10,6 +10,10 @@ import { requireRole, requireUser } from './guards.js';
 import { MockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { DomainError } from '../domain/errors.js';
 import { AuthService } from '../services/authService.js';
+import { Clock } from '../lib/clock.js';
+import { SeatService } from '../services/seatService.js';
+import { WaitlistService } from '../services/waitlistService.js';
+import { runMaintenance } from '../jobs/maintenance.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -43,7 +47,12 @@ function domainStatus(error) {
   if (error.code === 'FORBIDDEN') return 403;
   if (error.code === 'PAYMENT_DECLINED') return 402;
   if (error.code === 'SOLD_OUT'
+    || error.code === 'NOT_SOLD_OUT'
+    || error.code === 'ALREADY_ON_WAITLIST'
+    || error.code === 'OFFER_EXPIRED'
+    || error.code === 'BOOKING_EXPIRED'
     || error.code === 'INVALID_STATE'
+    || error.code === 'EVENT_STARTED'
     || error.code === 'INVALID_TRANSITION') return 409;
   return 500;
 }
@@ -64,7 +73,10 @@ export function createApp({
   repository = new MemoryRepository(),
   paymentGateway = new MockPaymentGateway(),
   eventService = new EventService(repository),
-  bookingService = new BookingService(repository, paymentGateway),
+  clock = new Clock(),
+  seatService = new SeatService(repository),
+  waitlistService = new WaitlistService(repository, clock, seatService),
+  bookingService = new BookingService(repository, paymentGateway, clock),
   authService = new AuthService(repository),
 } = {}) {
   const rootDir = publicDir
@@ -72,6 +84,7 @@ export function createApp({
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 
   const router = new Router();
+  bookingService.onSeatsFreed = (tierId) => waitlistService.offerNext(tierId);
   router.get('/health', (_req, res) => {
     sendJson(res, 200, { status: 'ok' });
   });
@@ -134,6 +147,23 @@ export function createApp({
     const booking = await bookingService.book(req.body.tierId, req.user.id, req.body.quantity);
     sendJson(res, 201, booking);
   });
+  router.get('/api/bookings/:reference/refund', requireUser, requireRole('attendee'), async (req, res, params) => {
+    const booking = await repository.getBookingByReference(params.reference);
+    if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
+    if (booking.userId !== req.user.id) throw new DomainError('NOT_FOUND', 'Booking not found');
+    if (booking.status !== 'paid') {
+      throw new DomainError('INVALID_TRANSITION', `Cannot cancel a ${booking.status} booking`);
+    }
+    const tier = await repository.getTier(booking.tierId);
+    const event = await repository.getEvent(tier.eventId);
+    const { calculateRefund } = await import('../domain/refundPolicy.js');
+    const refundCents = calculateRefund({
+      amountCents: booking.amountCents,
+      startsAt: event.startsAt,
+      now: clock.now(),
+    });
+    sendJson(res, 200, { refundCents });
+  });
   router.post('/api/bookings/:reference/pay', requireUser, requireRole('attendee'), async (req, res, params) => {
     const booking = await bookingService.pay(params.reference, req.user.id, req.body);
     sendJson(res, 200, booking);
@@ -142,8 +172,28 @@ export function createApp({
     const booking = await bookingService.cancel(params.reference, req.user.id);
     sendJson(res, 200, booking);
   });
+  router.post('/api/waitlist', requireUser, requireRole('attendee'), async (req, res) => {
+    const entry = await waitlistService.join(
+      req.body.tierId,
+      req.user.id,
+      req.body.quantity ?? 1,
+    );
+    sendJson(res, 201, entry);
+  });
+  router.get('/api/waitlist/offers', requireUser, requireRole('attendee'), async (req, res) => {
+    await waitlistService.expireOffers();
+    sendJson(res, 200, waitlistService.listOffersForUser(req.user.id));
+  });
+  router.post('/api/waitlist/:offerId/accept', requireUser, requireRole('attendee'), async (req, res, params) => {
+    const result = await waitlistService.acceptOffer(params.offerId, req.user.id);
+    sendJson(res, 200, result);
+  });
+  router.post('/api/waitlist/offers/:offerId/accept', requireUser, requireRole('attendee'), async (req, res, params) => {
+    const result = await waitlistService.acceptOffer(params.offerId, req.user.id);
+    sendJson(res, 200, result);
+  });
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
 
@@ -209,6 +259,11 @@ export function createApp({
       }
     }
   });
+  server.__clock = clock;
+  server.__seatService = seatService;
+  server.__waitlistService = waitlistService;
+  server.__bookingService = bookingService;
+  return server;
 }
 
 export default createApp;
